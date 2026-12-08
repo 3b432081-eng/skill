@@ -1,0 +1,1894 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <!-- =========================================================================
+       1. HTML & Import Map
+       單一獨立檔案架構，透過 Import Map 載入 Three.js 與 OrbitControls
+       （注意：此檔案需連線網路以載入外部 CDN 模組）
+       ========================================================================= -->
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D 學習地圖範本（可替換課程內容）</title>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <!-- =========================================================================
+       2. CSS（版面配置、HUD、學習資訊面板、浮動標籤與響應式設計）
+       ========================================================================= -->
+  <style>
+    :root {
+      --bg-sky-top: #dcecf5;
+      --bg-sky-bottom: #f3f8fb;
+      --surface: rgba(255, 255, 255, 0.88);
+      --surface-strong: rgba(255, 255, 255, 0.96);
+      --border-soft: rgba(15, 23, 42, 0.1);
+      --text-primary: #1e293b;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --accent-soft: rgba(37, 99, 235, 0.12);
+      --shadow-sm: 0 4px 14px rgba(15, 23, 42, 0.08);
+      --shadow-lg: 0 18px 40px rgba(15, 23, 42, 0.14);
+      --radius-md: 14px;
+      --radius-lg: 18px;
+      --font-sans: "Inter", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: var(--font-sans);
+      color: var(--text-primary);
+      background: linear-gradient(180deg, var(--bg-sky-top) 0%, var(--bg-sky-bottom) 100%);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 3D 畫布容器 */
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+    }
+
+    #canvas-container canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+    }
+
+    /* 2D 浮動地標標籤圖層（不阻擋畫布拖曳，僅標籤本身可點擊） */
+    #labels-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      overflow: hidden;
+    }
+
+    .landmark-label {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform: translate(-50%, -100%);
+      pointer-events: auto;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1.5px solid rgba(15, 23, 42, 0.12);
+      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12);
+      color: var(--text-primary);
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: transform 0.18s ease, background-color 0.18s ease, border-color 0.18s ease, opacity 0.2s ease;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      user-select: none;
+    }
+
+    .landmark-label:hover {
+      background: #ffffff;
+      border-color: var(--accent);
+      transform: translate(-50%, -108%) scale(1.03);
+    }
+
+    .landmark-label.active {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+      box-shadow: 0 8px 20px rgba(37, 99, 235, 0.35);
+    }
+
+    .landmark-label .label-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      font-size: 11px;
+      font-weight: 700;
+      color: #ffffff;
+      flex-shrink: 0;
+    }
+
+    .landmark-label.active .label-badge {
+      background: rgba(255, 255, 255, 0.24) !important;
+      color: #ffffff;
+    }
+
+    #labels-layer.hidden .landmark-label {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* HUD 介面共用容器 */
+    .ui-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* 左上角標題與操作提示卡片 */
+    .hud-card {
+      pointer-events: auto;
+      background: var(--surface);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-lg);
+      padding: 14px 18px;
+      box-shadow: var(--shadow-sm);
+      max-width: 440px;
+    }
+
+    .hud-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .hud-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 4px var(--accent-soft);
+      flex-shrink: 0;
+    }
+
+    .hud-card h1 {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+    }
+
+    .hud-subtitle {
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+      margin-bottom: 10px;
+    }
+
+    .hud-hint {
+      font-size: 12px;
+      color: var(--text-muted);
+      background: rgba(241, 245, 249, 0.9);
+      border-radius: 10px;
+      padding: 7px 10px;
+      line-height: 1.5;
+    }
+
+    /* 右上角快速切換與視角控制列 */
+    .controls-cluster {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+    }
+
+    .control-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      background: var(--surface);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-md);
+      padding: 6px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 12px;
+      border-radius: 10px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+    }
+
+    .btn:hover {
+      background: rgba(15, 23, 42, 0.06);
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+
+    .btn-outline {
+      background: rgba(255, 255, 255, 0.75);
+      border-color: var(--border-soft);
+    }
+
+    .btn-pill {
+      padding: 6px 11px;
+      font-size: 12.5px;
+      border-radius: 999px;
+      border: 1px solid var(--border-soft);
+      background: rgba(255, 255, 255, 0.75);
+    }
+
+    .btn-pill.active {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+
+    .btn-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    /* 右側學習資訊面板（預設隱藏） */
+    .info-panel {
+      position: fixed;
+      top: 96px;
+      right: 16px;
+      bottom: 16px;
+      width: 380px;
+      max-width: calc(100vw - 32px);
+      background: var(--surface-strong);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-lg);
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transform: translateX(calc(100% + 28px));
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+    }
+
+    .info-panel.open {
+      transform: translateX(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .panel-header {
+      padding: 18px 20px 14px;
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .panel-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      color: #ffffff;
+      margin-bottom: 8px;
+    }
+
+    .panel-title {
+      font-size: 19px;
+      font-weight: 700;
+      line-height: 1.3;
+      color: var(--text-primary);
+    }
+
+    .panel-subtitle {
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .panel-close {
+      flex-shrink: 0;
+      border: 1px solid var(--border-soft);
+      background: #ffffff;
+      color: var(--text-secondary);
+      border-radius: 10px;
+      padding: 6px 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .panel-close:hover {
+      background: #f1f5f9;
+      color: var(--text-primary);
+    }
+
+    .panel-body {
+      padding: 18px 20px;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .panel-section-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .panel-summary {
+      font-size: 14.5px;
+      line-height: 1.65;
+      color: var(--text-primary);
+    }
+
+    .panel-excerpt {
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: var(--text-secondary);
+      background: #f8fafc;
+      border-left: 3px solid var(--accent);
+      border-radius: 0 10px 10px 0;
+      padding: 11px 14px;
+    }
+
+    .panel-keypoints {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .panel-keypoints li {
+      position: relative;
+      padding-left: 20px;
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--text-primary);
+    }
+
+    .panel-keypoints li::before {
+      content: "";
+      position: absolute;
+      left: 4px;
+      top: 8px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .panel-footer {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border-soft);
+      background: rgba(248, 250, 252, 0.9);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .panel-footer .btn {
+      flex: 1;
+      justify-content: center;
+    }
+
+    /* 底部中央：靠近建築按 F 互動提示 */
+    .interact-prompt {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translate(-50%, 16px);
+      z-index: 15;
+      pointer-events: none;
+      opacity: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.92);
+      color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.28);
+      font-size: 14px;
+      font-weight: 600;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .interact-prompt.visible {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+
+    .interact-prompt kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 26px;
+      height: 26px;
+      padding: 0 7px;
+      border-radius: 7px;
+      background: #ffffff;
+      color: #0f172a;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 800;
+      box-shadow: 0 2px 0 #cbd5e1;
+    }
+
+    /* 左下角精簡操作提示 */
+    .bottom-hint {
+      pointer-events: auto;
+      align-self: flex-start;
+      background: var(--surface);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid var(--border-soft);
+      border-radius: 12px;
+      padding: 8px 14px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      box-shadow: var(--shadow-sm);
+      line-height: 1.5;
+    }
+
+    /* 行動裝置響應式調整 */
+    @media (max-width: 768px) {
+      .ui-layer {
+        padding: 12px;
+      }
+
+      .hud-card {
+        max-width: 100%;
+        padding: 12px 14px;
+      }
+
+      .hud-card h1 {
+        font-size: 15px;
+      }
+
+      .hud-hint {
+        font-size: 11px;
+      }
+
+      .controls-cluster {
+        width: 100%;
+        align-items: stretch;
+      }
+
+      .control-bar {
+        justify-content: flex-start;
+      }
+
+      .info-panel {
+        top: auto;
+        left: 12px;
+        right: 12px;
+        bottom: 12px;
+        width: auto;
+        max-width: none;
+        height: 58vh;
+        transform: translateY(calc(100% + 24px));
+      }
+
+      .info-panel.open {
+        transform: translateY(0);
+      }
+
+      .bottom-hint {
+        display: none;
+      }
+
+      .interact-prompt {
+        bottom: 16px;
+        font-size: 13px;
+        padding: 8px 14px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D 渲染容器 -->
+  <div id="canvas-container" aria-label="3D 互動學習地圖"></div>
+
+  <!-- 2D 投影浮動標籤圖層 -->
+  <div id="labels-layer" aria-hidden="false"></div>
+
+  <!-- HUD 與控制項圖層 -->
+  <div class="ui-layer">
+    <div class="top-bar">
+      <!-- 左上角標題與操作說明 -->
+      <header class="hud-card" id="hud-card">
+        <div class="hud-title-row">
+          <span class="hud-dot"></span>
+          <h1 id="map-title">3D 學習地圖範本（可替換課程內容）</h1>
+        </div>
+        <p class="hud-subtitle" id="map-subtitle">
+          模組化資料驅動架構：控制人物走近地標按 F，或直接點擊建築與導覽列，即可檢視對應的學習重點。
+        </p>
+        <div class="hud-hint">
+          WASD / 方向鍵：移動人物 ｜ 靠近建築按 F：顯示內容 ｜ 滑鼠拖曳／滾輪：旋轉與縮放視角
+        </div>
+      </header>
+
+      <!-- 右上角快速導覽與功能按鈕 -->
+      <div class="controls-cluster" id="controls-cluster">
+        <div class="control-bar" id="quick-nav-bar" aria-label="地標快速導覽">
+          <!-- 由 LESSON_DATA 動態生成 -->
+        </div>
+        <div class="control-bar" aria-label="地圖視角與顯示控制">
+          <button type="button" class="btn btn-outline" id="btn-toggle-labels">隱藏標籤</button>
+          <button type="button" class="btn btn-outline" id="btn-toggle-shadows">關閉陰影</button>
+          <button type="button" class="btn btn-outline" id="btn-toggle-follow">跟隨人物視角：開</button>
+          <button type="button" class="btn btn-primary" id="btn-reset-view">重置視角</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 左下角操作提示 -->
+    <div class="bottom-hint" aria-label="操作說明">
+      <strong>操作提示：</strong>WASD / 方向鍵：移動人物 ｜ 靠近建築按 <strong>F</strong>：顯示內容 ｜ 滑鼠拖曳／滾輪：旋轉與縮放視角
+    </div>
+  </div>
+
+  <!-- 底部中央：靠近建築時的 F 鍵互動提示 -->
+  <div class="interact-prompt" id="interact-prompt" aria-live="polite">
+    <span>按</span>
+    <kbd>F</kbd>
+    <span id="interact-prompt-text">鍵查看地標內容</span>
+  </div>
+
+  <!-- 右側互動學習資訊面板（預設隱藏） -->
+  <aside class="info-panel" id="info-panel" aria-hidden="true">
+    <div class="panel-header">
+      <div>
+        <span class="panel-badge" id="panel-badge">單元 1</span>
+        <h2 class="panel-title" id="panel-title">地標標題</h2>
+        <p class="panel-subtitle" id="panel-subtitle">副標題</p>
+      </div>
+      <button type="button" class="panel-close" id="btn-close-panel">關閉</button>
+    </div>
+
+    <div class="panel-body">
+      <div>
+        <div class="panel-section-title">核心摘要</div>
+        <p class="panel-summary" id="panel-summary"></p>
+      </div>
+
+      <div>
+        <div class="panel-section-title">課文／教材節錄</div>
+        <blockquote class="panel-excerpt" id="panel-excerpt"></blockquote>
+      </div>
+
+      <div>
+        <div class="panel-section-title">學習重點檢核</div>
+        <ul class="panel-keypoints" id="panel-keypoints"></ul>
+      </div>
+    </div>
+
+    <div class="panel-footer">
+      <button type="button" class="btn btn-outline" id="btn-prev-landmark">← 上一個單元</button>
+      <button type="button" class="btn btn-outline" id="btn-next-landmark">下一個單元 →</button>
+    </div>
+  </aside>
+
+  <script type="module">
+    /* =========================================================================
+       3. JS Imports
+       ========================================================================= */
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    /* =========================================================================
+       4. Editable Configuration (MAP_CONFIG) & Replaceable Lesson Data (LESSON_DATA)
+       ※ 若要套用新課程，只需修改此區塊的文字、顏色、座標與地標類型，
+         無須更動下方的 3D 引擎與互動邏輯。
+       ========================================================================= */
+    const MAP_CONFIG = {
+      backgroundHex: 0xe8f1f5,
+      fogNear: 26,
+      fogFar: 62,
+      platform: {
+        radius: 13.5,
+        height: 1.4,
+        segments: 10,
+        topColor: 0xdbe7c9,
+        rimColor: 0xc2d6a7,
+        baseColor: 0x8d7b68
+      },
+      camera: {
+        fov: 45,
+        near: 0.1,
+        far: 150,
+        defaultPosition: [0, 14.5, 20.5],
+        defaultTarget: [0, 0.6, 0]
+      },
+      shadowsEnabled: true,
+      labelsVisible: true,
+      treeCount: 22,
+      minTreeLandmarkDistance: 3.4,
+      minTreeSpacing: 2.1
+    };
+
+    const CHARACTER_CONFIG = {
+      startPosition: [0, 0, 1.2],
+      moveSpeed: 6.2,
+      turnSpeed: 10.5,
+      limbSwingSpeed: 10.0,
+      limbSwingAngle: 0.65,
+      interactRadius: 4.2,
+      landmarkCollisionRadius: 2.55,
+      walkBoundRadius: 12.1,
+      followCamera: true
+    };
+
+    const LESSON_DATA = {
+      mapTitle: '3D 學習地圖範本（可替換課程內容）',
+      mapSubtitle: '此為可重複使用的教學地圖範本。請直接替換 LESSON_DATA 內的單元內容，即可套用至任何科目或專題。',
+      landmarks: [
+        {
+          id: 'concept-1',
+          order: 1,
+          title: '單元一：核心概念（範例）',
+          subtitle: '建立基礎認知與關鍵名詞（可替換文字）',
+          type: 'pavilion',
+          color: '#2563eb',
+          position: [-6, 0, 5],
+          scale: 1.0,
+          summary: '【範例內容】此區代表課程的第一個起點，適合用來介紹主題背景、核心定義與學習目標，幫助學習者快速掌握整體輪廓。',
+          lessonExcerpt: '「範例節錄：在進入深入探討之前，先釐清核心名詞的定義與邊界，能讓後續的原理推導與案例分析更加清晰。」',
+          keyPoints: [
+            '範例重點 1：說明本單元的核心問題與學習動機。',
+            '範例重點 2：列出 2～3 個最重要的基礎專有名詞。',
+            '範例重點 3：指出本單元與下一個單元的銜接關係。'
+          ]
+        },
+        {
+          id: 'concept-2',
+          order: 2,
+          title: '單元二：原理與結構（範例）',
+          subtitle: '拆解運作機制與知識架構（可替換文字）',
+          type: 'library',
+          color: '#0d9488',
+          position: [6, 0, 4],
+          scale: 1.0,
+          summary: '【範例內容】此區適合呈現課程的理論基礎、系統組成或因果關係，讓學習者理解「為什麼會這樣運作」。',
+          lessonExcerpt: '「範例節錄：當我們將複雜系統拆解為輸入、處理與輸出三個層次時，便能清楚看見各要素之間的互動規則。」',
+          keyPoints: [
+            '範例重點 1：歸納核心原理的運作流程與關鍵條件。',
+            '範例重點 2：比較不同結構或分類之間的差異。',
+            '範例重點 3：補充常見迷思概念與正確觀念對照。'
+          ]
+        },
+        {
+          id: 'concept-3',
+          order: 3,
+          title: '單元三：案例與應用（範例）',
+          subtitle: '連結真實情境與實作演練（可替換文字）',
+          type: 'tower',
+          color: '#d97706',
+          position: [5, 0, -5],
+          scale: 1.0,
+          summary: '【範例內容】此區用來展示理論在真實世界中的應用實例、實驗步驟或問題解決策略，強化知識遷移能力。',
+          lessonExcerpt: '「範例節錄：透過具體案例觀察原理的實際表現，學習者能從被動記憶轉為主動分析與應用。」',
+          keyPoints: [
+            '範例重點 1：呈現一個具代表性的生活或專業應用案例。',
+            '範例重點 2：整理實作或解題時的標準步驟與注意事項。',
+            '範例重點 3：引導思考在不同情境下如何調整策略。'
+          ]
+        },
+        {
+          id: 'concept-4',
+          order: 4,
+          title: '單元四：總結與檢核（範例）',
+          subtitle: '統整全篇脈絡與自我評量（可替換文字）',
+          type: 'observatory',
+          color: '#7c3aed',
+          position: [-5, 0, -5],
+          scale: 1.0,
+          summary: '【範例內容】作為學習旅程的終點站，此區適合統整前三個單元的知識脈絡，並提供自我檢核問題或延伸探索方向。',
+          lessonExcerpt: '「範例節錄：回顧從概念、原理到應用的完整路徑，檢視自己是否已能用自己的話清楚說明整個主題。」',
+          keyPoints: [
+            '範例重點 1：以一句話或心智圖概念總結全課核心。',
+            '範例重點 2：設計 2～3 題自我檢核或課堂討論提問。',
+            '範例重點 3：提供延伸閱讀資料或下一階段學習建議。'
+          ]
+        }
+      ],
+      connections: [
+        { from: 'concept-1', to: 'concept-2', color: '#64748b' },
+        { from: 'concept-2', to: 'concept-3', color: '#64748b' },
+        { from: 'concept-3', to: 'concept-4', color: '#64748b' }
+      ]
+    };
+
+    /* =========================================================================
+       5. Scene, Camera, Renderer, and OrbitControls
+       ========================================================================= */
+    const canvasContainer = document.getElementById('canvas-container');
+    const labelsLayer = document.getElementById('labels-layer');
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(MAP_CONFIG.backgroundHex);
+    scene.fog = new THREE.Fog(MAP_CONFIG.backgroundHex, MAP_CONFIG.fogNear, MAP_CONFIG.fogFar);
+
+    const camera = new THREE.PerspectiveCamera(
+      MAP_CONFIG.camera.fov,
+      window.innerWidth / window.innerHeight,
+      MAP_CONFIG.camera.near,
+      MAP_CONFIG.camera.far
+    );
+    camera.position.set(...MAP_CONFIG.camera.defaultPosition);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = MAP_CONFIG.shadowsEnabled;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    canvasContainer.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(...MAP_CONFIG.camera.defaultTarget);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.065;
+    controls.maxPolarAngle = Math.PI / 2 - 0.08;
+    controls.minPolarAngle = 0.2;
+    controls.minDistance = 8;
+    controls.maxDistance = 36;
+    controls.update();
+
+    /* =========================================================================
+       6. Lighting and Environment
+       ========================================================================= */
+    const hemiLight = new THREE.HemisphereLight(0xf0f9ff, 0xa8b899, 1.05);
+    hemiLight.position.set(0, 24, 0);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfff6e5, 1.55);
+    sunLight.position.set(14, 22, 12);
+    sunLight.castShadow = MAP_CONFIG.shadowsEnabled;
+    sunLight.shadow.mapSize.width = 2048;
+    sunLight.shadow.mapSize.height = 2048;
+    sunLight.shadow.camera.near = 2;
+    sunLight.shadow.camera.far = 55;
+    sunLight.shadow.camera.left = -18;
+    sunLight.shadow.camera.right = 18;
+    sunLight.shadow.camera.top = 18;
+    sunLight.shadow.camera.bottom = -18;
+    sunLight.shadow.bias = -0.0006;
+    scene.add(sunLight);
+
+    const fillLight = new THREE.DirectionalLight(0xdbeafe, 0.45);
+    fillLight.position.set(-14, 10, -12);
+    scene.add(fillLight);
+
+    /* =========================================================================
+       7. Reusable Object-Builder Functions (THREE.Group + Local Coordinates)
+       ========================================================================= */
+
+    /**
+     * 建立低多邊形浮島平台（含表層草地、斜角邊緣與岩石底座）
+     */
+    function createPlatform(config) {
+      const group = new THREE.Group();
+      const { radius, height, segments, topColor, rimColor, baseColor } = config;
+
+      const topGeo = new THREE.CylinderGeometry(radius, radius * 1.03, height * 0.42, segments);
+      const topMat = new THREE.MeshStandardMaterial({
+        color: topColor,
+        roughness: 0.88,
+        flatShading: true
+      });
+      const topMesh = new THREE.Mesh(topGeo, topMat);
+      topMesh.position.y = -height * 0.21;
+      topMesh.receiveShadow = true;
+      group.add(topMesh);
+
+      const rimGeo = new THREE.CylinderGeometry(radius * 1.03, radius * 0.96, height * 0.28, segments);
+      const rimMat = new THREE.MeshStandardMaterial({
+        color: rimColor,
+        roughness: 0.9,
+        flatShading: true
+      });
+      const rimMesh = new THREE.Mesh(rimGeo, rimMat);
+      rimMesh.position.y = -height * 0.56;
+      rimMesh.receiveShadow = true;
+      group.add(rimMesh);
+
+      const baseGeo = new THREE.CylinderGeometry(radius * 0.96, radius * 0.65, height * 1.15, segments);
+      const baseMat = new THREE.MeshStandardMaterial({
+        color: baseColor,
+        roughness: 0.95,
+        flatShading: true
+      });
+      const baseMesh = new THREE.Mesh(baseGeo, baseMat);
+      baseMesh.position.y = -height * 1.25;
+      baseMesh.receiveShadow = true;
+      group.add(baseMesh);
+
+      return group;
+    }
+
+    /**
+     * 建立可重複使用的地標建築
+     * 支援類型：'pavilion'（涼亭）、'library'（知識館）、'tower'（高塔）、'observatory'（觀測台）
+     */
+    function createLandmark(item) {
+      const group = new THREE.Group();
+      group.userData.landmarkId = item.id;
+
+      const accentColor = new THREE.Color(item.color);
+      const stoneMat = new THREE.MeshStandardMaterial({
+        color: 0xf1f5f9,
+        roughness: 0.78,
+        flatShading: true
+      });
+      const trimMat = new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        roughness: 0.75,
+        flatShading: true
+      });
+      const accentMat = new THREE.MeshStandardMaterial({
+        color: accentColor,
+        roughness: 0.52,
+        metalness: 0.08,
+        flatShading: true
+      });
+
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(2.05, 2.25, 0.28, 8), trimMat);
+      plinth.position.y = 0.14;
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      group.add(plinth);
+
+      let markerHeight = 4.2;
+
+      if (item.type === 'pavilion') {
+        const pillarPositions = [
+          [-1.0, -1.0],
+          [1.0, -1.0],
+          [1.0, 1.0],
+          [-1.0, 1.0]
+        ];
+        const pillarGeo = new THREE.CylinderGeometry(0.14, 0.16, 1.85, 6);
+        pillarPositions.forEach(([px, pz]) => {
+          const pillar = new THREE.Mesh(pillarGeo, stoneMat);
+          pillar.position.set(px, 1.2, pz);
+          pillar.castShadow = true;
+          pillar.receiveShadow = true;
+          group.add(pillar);
+        });
+
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(2.15, 1.35, 6), accentMat);
+        roof.position.y = 2.75;
+        roof.castShadow = true;
+        roof.receiveShadow = true;
+        group.add(roof);
+
+        const core = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.65, 0.9), trimMat);
+        core.position.y = 0.6;
+        core.castShadow = true;
+        core.receiveShadow = true;
+        group.add(core);
+        markerHeight = 4.35;
+      } else if (item.type === 'library') {
+        const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.65, 2.1), stoneMat);
+        body.position.y = 1.1;
+        body.castShadow = true;
+        body.receiveShadow = true;
+        group.add(body);
+
+        const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 2.15, 1.1, 4), accentMat);
+        roof.rotation.y = Math.PI / 4;
+        roof.position.y = 2.45;
+        roof.castShadow = true;
+        roof.receiveShadow = true;
+        group.add(roof);
+
+        const frontBand = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.22, 2.22), accentMat);
+        frontBand.position.y = 1.92;
+        frontBand.castShadow = true;
+        group.add(frontBand);
+        markerHeight = 4.1;
+      } else if (item.type === 'tower') {
+        const lower = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 1.9, 8), stoneMat);
+        lower.position.y = 1.22;
+        lower.castShadow = true;
+        lower.receiveShadow = true;
+        group.add(lower);
+
+        const midRing = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.28, 0.24, 8), accentMat);
+        midRing.position.y = 2.22;
+        midRing.castShadow = true;
+        group.add(midRing);
+
+        const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.0, 1.2, 8), stoneMat);
+        upper.position.y = 2.9;
+        upper.castShadow = true;
+        upper.receiveShadow = true;
+        group.add(upper);
+
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(1.05, 1.35, 8), accentMat);
+        spire.position.y = 4.15;
+        spire.castShadow = true;
+        group.add(spire);
+        markerHeight = 5.65;
+      } else {
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.6, 1.45, 10), stoneMat);
+        base.position.y = 1.0;
+        base.castShadow = true;
+        base.receiveShadow = true;
+        group.add(base);
+
+        const dome = new THREE.Mesh(
+          new THREE.SphereGeometry(1.38, 10, 7, 0, Math.PI * 2, 0, Math.PI / 2),
+          accentMat
+        );
+        dome.position.y = 1.72;
+        dome.castShadow = true;
+        dome.receiveShadow = true;
+        group.add(dome);
+
+        const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 1.15, 6), trimMat);
+        scope.position.set(0.7, 2.55, 0.45);
+        scope.rotation.z = -0.65;
+        scope.rotation.x = 0.35;
+        scope.castShadow = true;
+        group.add(scope);
+        markerHeight = 4.35;
+      }
+
+      // 互動浮動菱形水晶標記
+      const crystalMat = new THREE.MeshStandardMaterial({
+        color: accentColor,
+        emissive: accentColor,
+        emissiveIntensity: 0.28,
+        roughness: 0.25,
+        metalness: 0.2,
+        flatShading: true
+      });
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), crystalMat);
+      crystal.position.y = markerHeight;
+      crystal.castShadow = true;
+      group.add(crystal);
+
+      // 選取或靠近狀態的地面光環
+      const ringGeo = new THREE.RingGeometry(2.35, 2.68, 28);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: accentColor,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.0
+      });
+      const selectionRing = new THREE.Mesh(ringGeo, ringMat);
+      selectionRing.rotation.x = -Math.PI / 2;
+      selectionRing.position.y = 0.04;
+      group.add(selectionRing);
+
+      // 為所有子網格標記 landmarkId 以便射線偵測
+      group.traverse((child) => {
+        if (child.isMesh) {
+          child.userData.landmarkId = item.id;
+        }
+      });
+
+      group.position.set(...item.position);
+      group.scale.setScalar(item.scale ?? 1.0);
+
+      return {
+        id: item.id,
+        data: item,
+        group,
+        crystal,
+        crystalBaseY: markerHeight,
+        selectionRing,
+        labelOffsetY: markerHeight + 0.95
+      };
+    }
+
+    /**
+     * 建立低多邊形裝飾樹木（將樹冠網格存放於明確陣列 canopyMeshes）
+     */
+    function createLowPolyTree(options = {}) {
+      const {
+        scale = 1,
+        foliageColor = 0x5f9e6b,
+        trunkColor = 0x7c5c44
+      } = options;
+
+      const group = new THREE.Group();
+      const canopyMeshes = [];
+
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.12, 0.18, 0.95, 6),
+        new THREE.MeshStandardMaterial({ color: trunkColor, roughness: 0.92, flatShading: true })
+      );
+      trunk.position.y = 0.475;
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      group.add(trunk);
+
+      const foliageMat = new THREE.MeshStandardMaterial({
+        color: foliageColor,
+        roughness: 0.82,
+        flatShading: true
+      });
+
+      const layers = [
+        { radius: 0.78, height: 1.05, y: 1.25 },
+        { radius: 0.6, height: 0.95, y: 1.85 },
+        { radius: 0.38, height: 0.75, y: 2.38 }
+      ];
+
+      layers.forEach((layer) => {
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(layer.radius, layer.height, 6), foliageMat);
+        cone.position.y = layer.y;
+        cone.castShadow = true;
+        cone.receiveShadow = true;
+        canopyMeshes.push(cone);
+        group.add(cone);
+      });
+
+      group.scale.setScalar(scale);
+      group.userData.canopyMeshes = canopyMeshes;
+      return group;
+    }
+
+    /**
+     * 建立地標之間的點狀概念連線路徑（沿曲線排列的低多邊形圓點）
+     */
+    function createConnectionPath(fromPos, toPos, colorHex = '#64748b') {
+      const group = new THREE.Group();
+      const start = new THREE.Vector3(fromPos[0], 0.05, fromPos[2]);
+      const end = new THREE.Vector3(toPos[0], 0.05, toPos[2]);
+
+      const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+      mid.multiplyScalar(0.82);
+      mid.y = 0.05;
+
+      const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+
+      const dotGeo = new THREE.CylinderGeometry(0.14, 0.16, 0.05, 8);
+      const dotMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(colorHex),
+        roughness: 0.78,
+        flatShading: true
+      });
+
+      const dotCount = 13;
+      const startT = 0.14;
+      const endT = 0.86;
+
+      for (let i = 0; i < dotCount; i += 1) {
+        const t = startT + ((endT - startT) * i) / (dotCount - 1);
+        const point = curve.getPoint(t);
+        const dotMesh = new THREE.Mesh(dotGeo, dotMat);
+        dotMesh.position.set(point.x, 0.035, point.z);
+        dotMesh.receiveShadow = true;
+        group.add(dotMesh);
+      }
+
+      return group;
+    }
+
+    /**
+     * 建立可操控的低多邊形探險者人物（使用 THREE.Group 與獨立四肢旋轉樞軸）
+     */
+    function createCharacter(config) {
+      const root = new THREE.Group();
+      const bodyGroup = new THREE.Group();
+      root.add(bodyGroup);
+
+      const skinMat = new THREE.MeshStandardMaterial({ color: 0xfcd5b5, roughness: 0.7, flatShading: true });
+      const shirtMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.65, flatShading: true });
+      const pantsMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8, flatShading: true });
+      const hatMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.72, flatShading: true });
+      const packMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.82, flatShading: true });
+      const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 });
+
+      // 軀幹
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.66, 0.34), shirtMat);
+      torso.position.y = 0.92;
+      torso.castShadow = true;
+      torso.receiveShadow = true;
+      bodyGroup.add(torso);
+
+      // 背包（置於身後 -Z 側，正面朝 +Z）
+      const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.48, 0.22), packMat);
+      backpack.position.set(0, 0.95, -0.24);
+      backpack.castShadow = true;
+      bodyGroup.add(backpack);
+
+      // 頭部與眼睛
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), skinMat);
+      head.position.y = 1.48;
+      head.castShadow = true;
+      bodyGroup.add(head);
+
+      const leftEye = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.04), eyeMat);
+      leftEye.position.set(-0.1, 1.5, 0.21);
+      bodyGroup.add(leftEye);
+
+      const rightEye = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.04), eyeMat);
+      rightEye.position.set(0.1, 1.5, 0.21);
+      bodyGroup.add(rightEye);
+
+      // 探險帽（帽簷 + 帽冠）
+      const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.06, 8), hatMat);
+      hatBrim.position.y = 1.71;
+      hatBrim.castShadow = true;
+      bodyGroup.add(hatBrim);
+
+      const hatCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, 0.2, 8), hatMat);
+      hatCrown.position.y = 1.83;
+      hatCrown.castShadow = true;
+      bodyGroup.add(hatCrown);
+
+      // 左手臂樞軸
+      const leftArmPivot = new THREE.Group();
+      leftArmPivot.position.set(-0.37, 1.18, 0);
+      const leftArmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.54, 0.16), shirtMat);
+      leftArmMesh.position.y = -0.22;
+      leftArmMesh.castShadow = true;
+      leftArmPivot.add(leftArmMesh);
+      bodyGroup.add(leftArmPivot);
+
+      // 右手臂樞軸
+      const rightArmPivot = new THREE.Group();
+      rightArmPivot.position.set(0.37, 1.18, 0);
+      const rightArmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.54, 0.16), shirtMat);
+      rightArmMesh.position.y = -0.22;
+      rightArmMesh.castShadow = true;
+      rightArmPivot.add(rightArmMesh);
+      bodyGroup.add(rightArmPivot);
+
+      // 左腿樞軸
+      const leftLegPivot = new THREE.Group();
+      leftLegPivot.position.set(-0.15, 0.6, 0);
+      const leftLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.6, 0.22), pantsMat);
+      leftLegMesh.position.y = -0.3;
+      leftLegMesh.castShadow = true;
+      leftLegPivot.add(leftLegMesh);
+      bodyGroup.add(leftLegPivot);
+
+      // 右腿樞軸
+      const rightLegPivot = new THREE.Group();
+      rightLegPivot.position.set(0.15, 0.6, 0);
+      const rightLegMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.6, 0.22), pantsMat);
+      rightLegMesh.position.y = -0.3;
+      rightLegMesh.castShadow = true;
+      rightLegPivot.add(rightLegMesh);
+      bodyGroup.add(rightLegPivot);
+
+      // 腳底柔和定位環
+      const footRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.34, 0.44, 20),
+        new THREE.MeshBasicMaterial({
+          color: 0x2563eb,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.45
+        })
+      );
+      footRing.rotation.x = -Math.PI / 2;
+      footRing.position.y = 0.03;
+      root.add(footRing);
+
+      root.position.set(...config.startPosition);
+
+      return {
+        group: root,
+        bodyGroup,
+        leftArmPivot,
+        rightArmPivot,
+        leftLegPivot,
+        rightLegPivot,
+        walkPhase: 0,
+        isMoving: false
+      };
+    }
+
+    /**
+     * 簡單可重現的偽隨機數產生器（用於穩定擺放樹木，避免覆蓋地標）
+     */
+    function createSeededRandom(seed = 2026) {
+      let state = seed >>> 0;
+      return () => {
+        state = (1664525 * state + 1013904223) >>> 0;
+        return state / 4294967296;
+      };
+    }
+
+    /* =========================================================================
+       8. Scene Object Creation from Data
+       ========================================================================= */
+    // 更新 HUD 標題與副標題
+    document.getElementById('map-title').textContent = LESSON_DATA.mapTitle;
+    document.getElementById('map-subtitle').textContent = LESSON_DATA.mapSubtitle;
+
+    // 1) 建立浮島平台
+    const platformGroup = createPlatform(MAP_CONFIG.platform);
+    scene.add(platformGroup);
+
+    // 2) 建立所有地標建築與 2D 浮動標籤
+    const landmarksGroup = new THREE.Group();
+    scene.add(landmarksGroup);
+
+    const landmarkEntries = [];
+    const landmarkById = new Map();
+    const interactiveMeshes = [];
+
+    const quickNavBar = document.getElementById('quick-nav-bar');
+
+    LESSON_DATA.landmarks.forEach((item) => {
+      const entry = createLandmark(item);
+      landmarksGroup.add(entry.group);
+
+      // 建立對應 2D 浮動標籤
+      const labelEl = document.createElement('button');
+      labelEl.type = 'button';
+      labelEl.className = 'landmark-label';
+      labelEl.dataset.landmarkId = item.id;
+      labelEl.innerHTML = `<span class="label-badge" style="background:${item.color}">${item.order}</span><span>${item.title}</span>`;
+      labelsLayer.appendChild(labelEl);
+      entry.labelEl = labelEl;
+
+      // 建立右上角快速導覽按鈕
+      const navBtn = document.createElement('button');
+      navBtn.type = 'button';
+      navBtn.className = 'btn btn-pill';
+      navBtn.dataset.landmarkId = item.id;
+      navBtn.innerHTML = `<span class="btn-dot" style="background:${item.color}"></span><span>單元 ${item.order}</span>`;
+      quickNavBar.appendChild(navBtn);
+      entry.navBtn = navBtn;
+
+      entry.group.traverse((child) => {
+        if (child.isMesh) {
+          interactiveMeshes.push(child);
+        }
+      });
+
+      landmarkEntries.push(entry);
+      landmarkById.set(item.id, entry);
+    });
+
+    // 3) 建立單元之間的概念連線
+    const connectionsGroup = new THREE.Group();
+    scene.add(connectionsGroup);
+
+    LESSON_DATA.connections.forEach((conn) => {
+      const fromEntry = landmarkById.get(conn.from);
+      const toEntry = landmarkById.get(conn.to);
+      if (fromEntry && toEntry) {
+        const pathGroup = createConnectionPath(
+          fromEntry.data.position,
+          toEntry.data.position,
+          conn.color
+        );
+        connectionsGroup.add(pathGroup);
+      }
+    });
+
+    // 4) 依限制條件擺放低多邊形裝飾樹木（避開地標、出生點與邊緣）
+    const foliageGroup = new THREE.Group();
+    scene.add(foliageGroup);
+
+    const rng = createSeededRandom(4207);
+    const placedTreePositions = [];
+    const foliagePalette = [0x5f9e6b, 0x6ba876, 0x4f8c5c, 0x7ab37e];
+    const maxTreeRadius = MAP_CONFIG.platform.radius - 1.5;
+
+    let attempts = 0;
+    while (placedTreePositions.length < MAP_CONFIG.treeCount && attempts < 500) {
+      attempts += 1;
+      const angle = rng() * Math.PI * 2;
+      const dist = Math.sqrt(rng()) * maxTreeRadius;
+      const tx = Math.cos(angle) * dist;
+      const tz = Math.sin(angle) * dist;
+
+      // 避開中心人物出生區
+      const distToSpawn = Math.hypot(
+        tx - CHARACTER_CONFIG.startPosition[0],
+        tz - CHARACTER_CONFIG.startPosition[2]
+      );
+      if (distToSpawn < 2.6) continue;
+
+      // 避開所有地標
+      const tooCloseToLandmark = landmarkEntries.some((entry) => {
+        const [lx, , lz] = entry.data.position;
+        return Math.hypot(tx - lx, tz - lz) < MAP_CONFIG.minTreeLandmarkDistance;
+      });
+      if (tooCloseToLandmark) continue;
+
+      // 避開其他樹木
+      const tooCloseToTree = placedTreePositions.some(([px, pz]) => {
+        return Math.hypot(tx - px, tz - pz) < MAP_CONFIG.minTreeSpacing;
+      });
+      if (tooCloseToTree) continue;
+
+      placedTreePositions.push([tx, tz]);
+      const tree = createLowPolyTree({
+        scale: 0.78 + rng() * 0.48,
+        foliageColor: foliagePalette[Math.floor(rng() * foliagePalette.length)]
+      });
+      tree.position.set(tx, 0, tz);
+      tree.rotation.y = rng() * Math.PI * 2;
+      foliageGroup.add(tree);
+    }
+
+    // 5) 建立可操控探險者人物
+    const player = createCharacter(CHARACTER_CONFIG);
+    scene.add(player.group);
+
+    /* =========================================================================
+       9. Raycasting, Keyboard Movement, and Interaction Handlers
+       ========================================================================= */
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+
+    let selectedLandmarkId = null;
+    let hoveredLandmarkId = null;
+    let nearbyLandmarkEntry = null;
+    let followCameraEnabled = CHARACTER_CONFIG.followCamera;
+
+    // 鏡頭平滑過渡目標（點擊地標或重置視角時啟用）
+    let cameraTransition = null;
+
+    // 鍵盤按鍵狀態
+    const pressedKeys = new Set();
+
+    // DOM 參照
+    const infoPanel = document.getElementById('info-panel');
+    const panelBadge = document.getElementById('panel-badge');
+    const panelTitle = document.getElementById('panel-title');
+    const panelSubtitle = document.getElementById('panel-subtitle');
+    const panelSummary = document.getElementById('panel-summary');
+    const panelExcerpt = document.getElementById('panel-excerpt');
+    const panelKeypoints = document.getElementById('panel-keypoints');
+
+    const btnClosePanel = document.getElementById('btn-close-panel');
+    const btnPrevLandmark = document.getElementById('btn-prev-landmark');
+    const btnNextLandmark = document.getElementById('btn-next-landmark');
+    const btnToggleLabels = document.getElementById('btn-toggle-labels');
+    const btnToggleShadows = document.getElementById('btn-toggle-shadows');
+    const btnToggleFollow = document.getElementById('btn-toggle-follow');
+    const btnResetView = document.getElementById('btn-reset-view');
+
+    const interactPrompt = document.getElementById('interact-prompt');
+    const interactPromptText = document.getElementById('interact-prompt-text');
+
+    /**
+     * 啟動平滑鏡頭過渡
+     */
+    function startCameraTransition(targetPos, targetLookAt) {
+      cameraTransition = {
+        endPos: targetPos.clone(),
+        endTarget: targetLookAt.clone()
+      };
+    }
+
+    /**
+     * 選取地標並開啟右側學習資訊面板
+     */
+    function selectLandmark(id, options = { focusCamera: true }) {
+      const entry = landmarkById.get(id);
+      if (!entry) return;
+
+      selectedLandmarkId = id;
+      const item = entry.data;
+
+      panelBadge.textContent = `單元 ${item.order}`;
+      panelBadge.style.backgroundColor = item.color;
+      panelTitle.textContent = item.title;
+      panelSubtitle.textContent = item.subtitle;
+      panelSummary.textContent = item.summary;
+      panelExcerpt.textContent = item.lessonExcerpt;
+      panelExcerpt.style.borderLeftColor = item.color;
+
+      panelKeypoints.innerHTML = '';
+      item.keyPoints.forEach((pt) => {
+        const li = document.createElement('li');
+        li.textContent = pt;
+        panelKeypoints.appendChild(li);
+      });
+
+      infoPanel.classList.add('open');
+      infoPanel.setAttribute('aria-hidden', 'false');
+
+      // 同步標籤與快速導覽列的高亮狀態
+      landmarkEntries.forEach((e) => {
+        const isActive = e.id === id;
+        e.labelEl.classList.toggle('active', isActive);
+        e.navBtn.classList.toggle('active', isActive);
+      });
+
+      if (options.focusCamera) {
+        const [lx, ly, lz] = item.position;
+        const lookAt = new THREE.Vector3(lx, ly + 1.4, lz);
+        const dir = new THREE.Vector3(lx, 0, lz);
+        if (dir.lengthSq() < 0.01) dir.set(0, 0, 1);
+        dir.normalize();
+        const camPos = new THREE.Vector3(
+          lx + dir.x * 7.5 + 3.0,
+          7.8,
+          lz + dir.z * 7.5 + 4.5
+        );
+        startCameraTransition(camPos, lookAt);
+      }
+    }
+
+    /**
+     * 關閉學習資訊面板並取消選取狀態
+     */
+    function closeInfoPanel() {
+      selectedLandmarkId = null;
+      infoPanel.classList.remove('open');
+      infoPanel.setAttribute('aria-hidden', 'true');
+      landmarkEntries.forEach((e) => {
+        e.labelEl.classList.remove('active');
+        e.navBtn.classList.remove('active');
+      });
+    }
+
+    /**
+     * 切換上一個或下一個單元
+     */
+    function navigateLandmark(step) {
+      if (!landmarkEntries.length) return;
+      const currentIdx = landmarkEntries.findIndex((e) => e.id === selectedLandmarkId);
+      const nextIdx =
+        currentIdx === -1
+          ? 0
+          : (currentIdx + step + landmarkEntries.length) % landmarkEntries.length;
+      selectLandmark(landmarkEntries[nextIdx].id, { focusCamera: true });
+    }
+
+    /**
+     * 重置攝影機視角至預設全覽位置
+     */
+    function resetView() {
+      startCameraTransition(
+        new THREE.Vector3(...MAP_CONFIG.camera.defaultPosition),
+        new THREE.Vector3(...MAP_CONFIG.camera.defaultTarget)
+      );
+    }
+
+    // 綁定 UI 按鈕事件
+    btnClosePanel.addEventListener('click', closeInfoPanel);
+    btnPrevLandmark.addEventListener('click', () => navigateLandmark(-1));
+    btnNextLandmark.addEventListener('click', () => navigateLandmark(1));
+    btnResetView.addEventListener('click', resetView);
+
+    btnToggleLabels.addEventListener('click', () => {
+      MAP_CONFIG.labelsVisible = !MAP_CONFIG.labelsVisible;
+      labelsLayer.classList.toggle('hidden', !MAP_CONFIG.labelsVisible);
+      btnToggleLabels.textContent = MAP_CONFIG.labelsVisible ? '隱藏標籤' : '顯示標籤';
+    });
+
+    btnToggleShadows.addEventListener('click', () => {
+      MAP_CONFIG.shadowsEnabled = !MAP_CONFIG.shadowsEnabled;
+      renderer.shadowMap.enabled = MAP_CONFIG.shadowsEnabled;
+      sunLight.castShadow = MAP_CONFIG.shadowsEnabled;
+      renderer.shadowMap.needsUpdate = true;
+      btnToggleShadows.textContent = MAP_CONFIG.shadowsEnabled ? '關閉陰影' : '開啟陰影';
+    });
+
+    btnToggleFollow.addEventListener('click', () => {
+      followCameraEnabled = !followCameraEnabled;
+      btnToggleFollow.textContent = followCameraEnabled ? '跟隨人物視角：開' : '跟隨人物視角：關';
+    });
+
+    // 綁定 2D 標籤與快速導覽點擊事件
+    landmarkEntries.forEach((entry) => {
+      entry.labelEl.addEventListener('click', (event) => {
+        event.stopPropagation();
+        selectLandmark(entry.id, { focusCamera: true });
+      });
+      entry.navBtn.addEventListener('click', () => {
+        selectLandmark(entry.id, { focusCamera: true });
+      });
+    });
+
+    // 滑鼠互動（區分拖曳旋轉與點擊選取）
+    let pointerDownPos = { x: 0, y: 0 };
+
+    renderer.domElement.addEventListener('pointerdown', (event) => {
+      pointerDownPos = { x: event.clientX, y: event.clientY };
+      // 使用者手動操作鏡頭時，停止自動過渡
+      cameraTransition = null;
+    });
+
+    renderer.domElement.addEventListener('pointermove', (event) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNdc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(interactiveMeshes, false);
+      if (hits.length > 0) {
+        hoveredLandmarkId = hits[0].object.userData.landmarkId || null;
+        renderer.domElement.style.cursor = 'pointer';
+      } else {
+        hoveredLandmarkId = null;
+        renderer.domElement.style.cursor = 'grab';
+      }
+    });
+
+    renderer.domElement.addEventListener('pointerup', (event) => {
+      const moveDist = Math.hypot(
+        event.clientX - pointerDownPos.x,
+        event.clientY - pointerDownPos.y
+      );
+      if (moveDist > 6) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNdc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(interactiveMeshes, false);
+      if (hits.length > 0) {
+        const hitId = hits[0].object.userData.landmarkId;
+        if (hitId) {
+          selectLandmark(hitId, { focusCamera: true });
+        }
+      }
+    });
+
+    // 鍵盤事件：WASD / 方向鍵移動、F 鍵互動、Esc 關閉面板
+    window.addEventListener('keydown', (event) => {
+      const tag = event.target && event.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      const key = event.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+        pressedKeys.add(key);
+        cameraTransition = null;
+      }
+
+      if (key === 'f' && !event.repeat && nearbyLandmarkEntry) {
+        selectLandmark(nearbyLandmarkEntry.id, { focusCamera: false });
+      }
+
+      if (key === 'escape' && selectedLandmarkId) {
+        closeInfoPanel();
+      }
+    });
+
+    window.addEventListener('keyup', (event) => {
+      pressedKeys.delete(event.key.toLowerCase());
+    });
+
+    window.addEventListener('blur', () => {
+      pressedKeys.clear();
+    });
+
+    /* =========================================================================
+       10. Animation State and Update Functions
+       ========================================================================= */
+    const clock = new THREE.Clock();
+    const tempForward = new THREE.Vector3();
+    const tempRight = new THREE.Vector3();
+    const tempMoveDir = new THREE.Vector3();
+    const tempDeltaPos = new THREE.Vector3();
+    const tempLabelWorldPos = new THREE.Vector3();
+    const worldUp = new THREE.Vector3(0, 1, 0);
+
+    /**
+     * 更新人物移動、轉向、四肢擺動、碰撞限制與鏡頭跟隨
+     */
+    function updateCharacter(delta) {
+      let forwardInput = 0;
+      let rightInput = 0;
+
+      if (pressedKeys.has('w') || pressedKeys.has('arrowup')) forwardInput += 1;
+      if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) forwardInput -= 1;
+      if (pressedKeys.has('d') || pressedKeys.has('arrowright')) rightInput += 1;
+      if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) rightInput -= 1;
+
+      const prevX = player.group.position.x;
+      const prevZ = player.group.position.z;
+
+      if (forwardInput !== 0 || rightInput !== 0) {
+        // 依據目前攝影機的水平朝向計算前後左右方向
+        camera.getWorldDirection(tempForward);
+        tempForward.y = 0;
+        if (tempForward.lengthSq() < 0.0001) {
+          tempForward.set(0, 0, -1);
+        } else {
+          tempForward.normalize();
+        }
+        tempRight.crossVectors(tempForward, worldUp).normalize();
+
+        tempMoveDir
+          .set(0, 0, 0)
+          .addScaledVector(tempForward, forwardInput)
+          .addScaledVector(tempRight, rightInput)
+          .normalize();
+
+        const step = CHARACTER_CONFIG.moveSpeed * delta;
+        let nextX = prevX + tempMoveDir.x * step;
+        let nextZ = prevZ + tempMoveDir.z * step;
+
+        // 限制於浮島可行走半徑內
+        const distFromCenter = Math.hypot(nextX, nextZ);
+        if (distFromCenter > CHARACTER_CONFIG.walkBoundRadius) {
+          const clampScale = CHARACTER_CONFIG.walkBoundRadius / distFromCenter;
+          nextX *= clampScale;
+          nextZ *= clampScale;
+        }
+
+        // 避開地標建築底座中心（簡易圓形碰撞推離）
+        for (let i = 0; i < landmarkEntries.length; i += 1) {
+          const [lx, , lz] = landmarkEntries[i].data.position;
+          const dx = nextX - lx;
+          const dz = nextZ - lz;
+          const dist = Math.hypot(dx, dz);
+          if (dist < CHARACTER_CONFIG.landmarkCollisionRadius && dist > 0.0001) {
+            const push = CHARACTER_CONFIG.landmarkCollisionRadius / dist;
+            nextX = lx + dx * push;
+            nextZ = lz + dz * push;
+          }
+        }
+
+        player.group.position.x = nextX;
+        player.group.position.z = nextZ;
+
+        // 平滑旋轉人物面向行進方向
+        const targetYaw = Math.atan2(tempMoveDir.x, tempMoveDir.z);
+        let diff = targetYaw - player.group.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        player.group.rotation.y += diff * Math.min(1, CHARACTER_CONFIG.turnSpeed * delta);
+
+        // 四肢擺動與輕微步伐起伏
+        player.isMoving = true;
+        player.walkPhase += delta * CHARACTER_CONFIG.limbSwingSpeed;
+        const swing = Math.sin(player.walkPhase) * CHARACTER_CONFIG.limbSwingAngle;
+        player.leftArmPivot.rotation.x = swing;
+        player.rightArmPivot.rotation.x = -swing;
+        player.leftLegPivot.rotation.x = -swing;
+        player.rightLegPivot.rotation.x = swing;
+        player.bodyGroup.position.y = Math.abs(Math.sin(player.walkPhase)) * 0.06;
+
+        // 若開啟鏡頭跟隨，將位移同步加至攝影機與目標點
+        if (followCameraEnabled && !cameraTransition) {
+          tempDeltaPos.set(nextX - prevX, 0, nextZ - prevZ);
+          camera.position.add(tempDeltaPos);
+          controls.target.add(tempDeltaPos);
+        }
+      } else {
+        // 停止移動時平滑恢復自然站姿
+        player.isMoving = false;
+        const damp = Math.min(1, 10 * delta);
+        player.leftArmPivot.rotation.x *= 1 - damp;
+        player.rightArmPivot.rotation.x *= 1 - damp;
+        player.leftLegPivot.rotation.x *= 1 - damp;
+        player.rightLegPivot.rotation.x *= 1 - damp;
+        player.bodyGroup.position.y *= 1 - damp;
+      }
+    }
+
+    /**
+     * 偵測人物是否靠近任一地標，並更新底部按 F 提示
+     */
+    function updateProximityPrompt() {
+      let closestEntry = null;
+      let closestDist = CHARACTER_CONFIG.interactRadius;
+
+      const px = player.group.position.x;
+      const pz = player.group.position.z;
+
+      for (let i = 0; i < landmarkEntries.length; i += 1) {
+        const entry = landmarkEntries[i];
+        const [lx, , lz] = entry.data.position;
+        const dist = Math.hypot(px - lx, pz - lz);
+        if (dist < closestDist) {
+          closestDist = dist;
+          closestEntry = entry;
+        }
+      }
+
+      nearbyLandmarkEntry = closestEntry;
+
+      if (closestEntry) {
+        interactPromptText.textContent = `鍵查看：${closestEntry.data.title}`;
+        interactPrompt.classList.add('visible');
+      } else {
+        interactPrompt.classList.remove('visible');
+      }
+    }
+
+    /**
+     * 更新地標水晶懸浮動畫與地面光環透明度
+     */
+    function updateLandmarksAnimation(elapsed, delta) {
+      const fadeStep = Math.min(1, 8 * delta);
+
+      landmarkEntries.forEach((entry, index) => {
+        entry.crystal.rotation.y += 1.15 * delta;
+        entry.crystal.position.y = entry.crystalBaseY + Math.sin(elapsed * 2.2 + index * 1.4) * 0.18;
+
+        const isSelected = entry.id === selectedLandmarkId;
+        const isNearby = nearbyLandmarkEntry && nearbyLandmarkEntry.id === entry.id;
+        const isHovered = entry.id === hoveredLandmarkId;
+
+        const targetOpacity = isSelected ? 0.9 : isNearby ? 0.72 : isHovered ? 0.45 : 0.0;
+        entry.selectionRing.material.opacity +=
+          (targetOpacity - entry.selectionRing.material.opacity) * fadeStep;
+      });
+    }
+
+    /**
+     * 將 3D 地標位置投影至 2D 畫面座標以定位浮動標籤
+     */
+    function updateFloatingLabels() {
+      if (!MAP_CONFIG.labelsVisible) return;
+
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+
+      landmarkEntries.forEach((entry) => {
+        tempLabelWorldPos.set(
+          entry.group.position.x,
+          entry.labelOffsetY,
+          entry.group.position.z
+        );
+        tempLabelWorldPos.project(camera);
+
+        const isVisible = tempLabelWorldPos.z > -1 && tempLabelWorldPos.z < 1;
+        if (!isVisible) {
+          entry.labelEl.style.display = 'none';
+          return;
+        }
+
+        const x = (tempLabelWorldPos.x * 0.5 + 0.5) * width;
+        const y = (-tempLabelWorldPos.y * 0.5 + 0.5) * height;
+        entry.labelEl.style.display = 'inline-flex';
+        entry.labelEl.style.left = `${x}px`;
+        entry.labelEl.style.top = `${y}px`;
+      });
+    }
+
+    /**
+     * 更新平滑鏡頭過渡
+     */
+    function updateCameraTransition(delta) {
+      if (!cameraTransition) return;
+
+      const lerpAlpha = Math.min(1, 5.5 * delta);
+      camera.position.lerp(cameraTransition.endPos, lerpAlpha);
+      controls.target.lerp(cameraTransition.endTarget, lerpAlpha);
+
+      const posDone = camera.position.distanceTo(cameraTransition.endPos) < 0.05;
+      const targetDone = controls.target.distanceTo(cameraTransition.endTarget) < 0.05;
+      if (posDone && targetDone) {
+        camera.position.copy(cameraTransition.endPos);
+        controls.target.copy(cameraTransition.endTarget);
+        cameraTransition = null;
+      }
+    }
+
+    /* =========================================================================
+       11. Resize Handler
+       ========================================================================= */
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    });
+
+    /* =========================================================================
+       12. Main Animation Loop
+       ========================================================================= */
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const delta = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
+
+      updateCharacter(delta);
+      updateProximityPrompt();
+      updateLandmarksAnimation(elapsed, delta);
+      updateCameraTransition(delta);
+
+      controls.update();
+      updateFloatingLabels();
+      renderer.render(scene, camera);
+    }
+
+    animate();
+  </script>
+</body>
+</html>
